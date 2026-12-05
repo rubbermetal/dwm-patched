@@ -90,7 +90,7 @@ enum { SchemeNorm, SchemeSel }; /* color schemes */
 enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
        NetSystemTray, NetSystemTrayOP, NetSystemTrayOrientation, NetSystemTrayOrientationHorz,
        NetWMFullscreen, NetActiveWindow, NetWMWindowType, NetWMIcon,
-       NetWMWindowTypeDialog, NetClientList, NetLast }; /* EWMH atoms */
+       NetWMWindowTypeDialog, NetClientList, NetWMStrut, NetWMStrutPartial, NetLast }; /* EWMH atoms */
 enum { Manager, Xembed, XembedInfo, XLast }; /* Xembed atoms */
 enum { WMProtocols, WMDelete, WMState, WMTakeFocus, WMLast }; /* default atoms */
 enum { ClkTagBar, ClkLtSymbol, ClkStatusText, ClkWinTitle,
@@ -208,6 +208,13 @@ static void configurenotify(XEvent *e);
 static void configurerequest(XEvent *e);
 static Monitor *createmon(void);
 static void destroynotify(XEvent *e);
+static void dockadd(Window w);
+static int dockremove(Window w);
+static void dockreserve(Monitor *m, int *l, int *r, int *t, int *b);
+static void docksupdate(void);
+static int getstrut(Window w, long s[12]);
+static int isdock(Window w);
+static void mapnotify(XEvent *e);
 static void detach(Client *c);
 static void detachstack(Client *c);
 static Monitor *dirtomon(int dir);
@@ -320,6 +327,9 @@ static void autostart_exec(void);
 static const char autostartblocksh[] = "autostart_blocking.sh";
 static const char autostartsh[] = "autostart.sh";
 static Systray *systray = NULL;
+#define MAXDOCKS 8
+static Window docks[MAXDOCKS];     /* unmanaged windows reserving screen edges (_NET_WM_STRUT) */
+static int ndocks = 0;
 static const char broken[] = "broken";
 static const char dwmdir[] = "github/dwm-titus/scripts";
 static const char localshare[] = "";
@@ -344,6 +354,7 @@ static void (*handler[LASTEvent]) (XEvent *) = {
 	[FocusIn] = focusin,
 	[KeyPress] = keypress,
 	[MappingNotify] = mappingnotify,
+	[MapNotify] = mapnotify,
 	[MapRequest] = maprequest,
 	[MotionNotify] = motionnotify,
 	[PropertyNotify] = propertynotify,
@@ -935,6 +946,10 @@ destroynotify(XEvent *e)
 	Client *c;
 	XDestroyWindowEvent *ev = &e->xdestroywindow;
 
+	if (dockremove(ev->window)) {
+		docksupdate();
+		return;
+	}
 	if ((c = wintoclient(ev->window)))
 		unmanage(c, 1);
 	else if ((c = swallowingclient(ev->window)))
@@ -943,6 +958,136 @@ destroynotify(XEvent *e)
 		removesystrayicon(c);
 		resizebarwin(selmon);
 		updatesystray();
+	}
+}
+
+/* Docks: unmanaged (override-redirect) windows with _NET_WM_STRUT(_PARTIAL). dwm does not manage them;
+ * it only keeps tiled windows and the bar out of the screen edge they reserve. */
+void
+dockadd(Window w)
+{
+	long st[12];
+
+	if (ndocks >= MAXDOCKS || isdock(w) || wintoclient(w) || !getstrut(w, st))
+		return;
+	docks[ndocks++] = w;
+	XSelectInput(dpy, w, PropertyChangeMask);
+}
+
+int
+dockremove(Window w)
+{
+	int i;
+
+	for (i = 0; i < ndocks; i++)
+		if (docks[i] == w) {
+			docks[i] = docks[--ndocks];
+			return 1;
+		}
+	return 0;
+}
+
+int
+isdock(Window w)
+{
+	int i;
+
+	for (i = 0; i < ndocks; i++)
+		if (docks[i] == w)
+			return 1;
+	return 0;
+}
+
+/* Read _NET_WM_STRUT_PARTIAL (or _NET_WM_STRUT with full-length ranges) into s.
+ * Returns 1 when the window reserves any edge. */
+int
+getstrut(Window w, long s[12])
+{
+	Atom type;
+	int format, i, any = 0;
+	unsigned long n, after;
+	unsigned char *p = NULL;
+
+	for (i = 0; i < 12; i++)
+		s[i] = 0;
+	if (XGetWindowProperty(dpy, w, netatom[NetWMStrutPartial], 0, 12, False, XA_CARDINAL,
+	    &type, &format, &n, &after, &p) == Success && p && format == 32 && n == 12) {
+		for (i = 0; i < 12; i++)
+			s[i] = ((long *)p)[i];
+	} else {
+		if (p)
+			XFree(p);
+		p = NULL;
+		if (XGetWindowProperty(dpy, w, netatom[NetWMStrut], 0, 4, False, XA_CARDINAL,
+		    &type, &format, &n, &after, &p) != Success || !p || format != 32 || n != 4) {
+			if (p)
+				XFree(p);
+			return 0;
+		}
+		for (i = 0; i < 4; i++)
+			s[i] = ((long *)p)[i];
+		s[5] = s[7] = sh - 1;   /* left/right edges: full height */
+		s[9] = s[11] = sw - 1;  /* top/bottom edges: full width */
+	}
+	XFree(p);
+	for (i = 0; i < 4; i++)
+		if (s[i] > 0)
+			any = 1;
+	return any;
+}
+
+/* Space on each side of m reserved by docks. Struts are measured from the root window's edges. */
+void
+dockreserve(Monitor *m, int *l, int *r, int *t, int *b)
+{
+	int i;
+	long s[12];
+	int mx1 = m->mx + m->mw, my1 = m->my + m->mh;
+
+	*l = *r = *t = *b = 0;
+	for (i = 0; i < ndocks; i++) {
+		if (!getstrut(docks[i], s))
+			continue;
+		if (s[0] > 0 && s[0] > m->mx && s[5] >= m->my && s[4] < my1)
+			*l = MAX(*l, MIN(s[0], mx1) - m->mx);
+		if (s[1] > 0 && sw - s[1] < mx1 && s[7] >= m->my && s[6] < my1)
+			*r = MAX(*r, mx1 - MAX(sw - s[1], m->mx));
+		if (s[2] > 0 && s[2] > m->my && s[9] >= m->mx && s[8] < mx1)
+			*t = MAX(*t, MIN(s[2], my1) - m->my);
+		if (s[3] > 0 && sh - s[3] < my1 && s[11] >= m->mx && s[10] < mx1)
+			*b = MAX(*b, my1 - MAX(sh - s[3], m->my));
+	}
+	/* never let docks take more than half the monitor either way */
+	if (*l + *r > m->mw / 2)
+		*l = *r = 0;
+	if (*t + *b > m->mh / 2)
+		*t = *b = 0;
+}
+
+void
+docksupdate(void)
+{
+	Monitor *m;
+
+	for (m = mons; m; m = m->next) {
+		updatebarpos(m);
+		resizebarwin(m);
+	}
+	if (showsystray)
+		updatesystray();
+	arrange(NULL);
+	drawbars();
+}
+
+void
+mapnotify(XEvent *e)
+{
+	XMapEvent *ev = &e->xmap;
+
+	if (ev->override_redirect && ev->window != root && !isdock(ev->window)) {
+		dockadd(ev->window);
+		if (isdock(ev->window))
+			docksupdate();
 	}
 }
 
@@ -1980,6 +2125,11 @@ propertynotify(XEvent *e)
 	Window trans;
 	XPropertyEvent *ev = &e->xproperty;
 
+	if (isdock(ev->window)) {
+		if (ev->atom == netatom[NetWMStrut] || ev->atom == netatom[NetWMStrutPartial])
+			docksupdate();
+		return;
+	}
 	if (showsystray && (c = wintosystrayicon(ev->window))) {
 		if (ev->atom == XA_WM_NORMAL_HINTS) {
 			updatesizehints(c);
@@ -2316,6 +2466,9 @@ scan(void)
 
 	if (XQueryTree(dpy, root, &d1, &d2, &wins, &num)) {
 		for (i = 0; i < num; i++) {
+			if (XGetWindowAttributes(dpy, wins[i], &wa) && wa.override_redirect
+			&& wa.map_state == IsViewable)
+				dockadd(wins[i]);
 			if (!XGetWindowAttributes(dpy, wins[i], &wa)
 			|| wa.override_redirect || XGetTransientForHint(dpy, wins[i], &d1))
 				continue;
@@ -2331,6 +2484,8 @@ scan(void)
 		}
 		XFree(wins);
 	}
+	if (ndocks)
+		docksupdate();
 
 	/* We may have last run manage() on a window that isn't visible. To be
 	 * deterministic on startup, place focus/warp on current master if any
@@ -2598,6 +2753,8 @@ setup(void)
 	netatom[NetWMFullscreen] = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
 	netatom[NetWMWindowType] = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
 	netatom[NetWMWindowTypeDialog] = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
+	netatom[NetWMStrut] = XInternAtom(dpy, "_NET_WM_STRUT", False);
+	netatom[NetWMStrutPartial] = XInternAtom(dpy, "_NET_WM_STRUT_PARTIAL", False);
 	netatom[NetClientList] = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
 	xatom[Manager] = XInternAtom(dpy, "MANAGER", False);
 	xatom[Xembed] = XInternAtom(dpy, "_XEMBED", False);
@@ -3106,6 +3263,10 @@ unmapnotify(XEvent *e)
 	Client *c;
 	XUnmapEvent *ev = &e->xunmap;
 
+	if (dockremove(ev->window)) {
+		docksupdate();
+		return;
+	}
 	if ((c = wintoclient(ev->window))) {
 		if (ev->send_event)
 			setclientstate(c, WithdrawnState);
@@ -3180,8 +3341,13 @@ updatebars(void)
 void
 updatebarpos(Monitor *m)
 {
-	m->wy = m->my;
-	m->wh = m->mh;
+	int l, r, t, b;
+
+	dockreserve(m, &l, &r, &t, &b);
+	m->wx = m->mx + l;
+	m->ww = m->mw - l - r;
+	m->wy = m->my + t;
+	m->wh = m->mh - t - b;
 	if (m->showbar) {
 		m->wh -= bh;
 		m->by = m->topbar ? m->wy : m->wy + m->wh;
@@ -3421,7 +3587,7 @@ updatesystray(void)
 	XWindowChanges wc;
 	Client *i;
 	Monitor *m = systraytomon(NULL);
-	unsigned int x = m->mx + m->mw;
+	unsigned int x = m->wx + m->ww;
 	unsigned int sw = TEXTW(stext) - lrpad + systrayspacing;
 	unsigned int w = 1;
 	unsigned int y = ((bh - 20) / 2);
