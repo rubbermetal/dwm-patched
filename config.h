@@ -33,13 +33,11 @@ static const char *colors[][3] = {
 static const char *const autostart[] = {
     "xset", "s", "off", NULL,
     "xset", "s", "noblank", NULL,
-    "xset", "-dpms", NULL,
     "dbus-update-activation-environment", "--systemd", "--all", NULL,
     "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1", NULL,
     "flameshot", NULL,
     "dunst", NULL,
     "picom", "-b", NULL,
-    "sh", "-c", "feh --randomize --bg-fill ~/Pictures/backgrounds/*", NULL,
     "/opt/Synergy/synergy-service", NULL,
     "slstatus", NULL,
     NULL /* terminate */
