@@ -1318,6 +1318,12 @@ focusdir(const Arg *arg)
 
 	if (!selmon->sel || (selmon->sel->isfullscreen && !selmon->sel->fakefullscreen))
 		return;
+	/* In monocle every window has the same place, so there is no window in a direction:
+	 * Right/Down go to the next window, Left/Up to the previous one (wrapping, like focusstack). */
+	if (selmon->lt[selmon->sellt]->arrange == monocle) {
+		focusstack(&((Arg) { .i = (arg->i == 1 || arg->i == 3) ? +1 : -1 }));
+		return;
+	}
 	cx = selmon->sel->x + selmon->sel->w / 2;
 	cy = selmon->sel->y + selmon->sel->h / 2;
 	for (c = selmon->clients; c; c = c->next) {
