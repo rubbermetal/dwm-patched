@@ -93,7 +93,7 @@ enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
        NetWMWindowTypeDialog, NetClientList, NetWMStrut, NetWMStrutPartial, NetLast }; /* EWMH atoms */
 enum { Manager, Xembed, XembedInfo, XLast }; /* Xembed atoms */
 enum { WMProtocols, WMDelete, WMState, WMTakeFocus, WMLast }; /* default atoms */
-enum { ClkTagBar, ClkLtSymbol, ClkStatusText, ClkWinTitle,
+enum { ClkStartButton, ClkTagBar, ClkLtSymbol, ClkStatusText, ClkWinTitle,
        ClkClientWin, ClkRootWin, ClkLast }; /* clicks */
 
 typedef union {
@@ -619,7 +619,8 @@ buttonpress(XEvent *e)
 		focus(NULL);
 	}
 	if (ev->window == selmon->barwin) {
-		i = x = 0;
+		i = 0;
+		x = TEXTW(startlabel);
 		unsigned int occ = 0;
 		for(c = m->clients; c; c=c->next)
 			occ |= c->tags == TAGMASK ? 0 : c->tags;
@@ -629,7 +630,9 @@ buttonpress(XEvent *e)
 				continue;
  			x += TEXTW(tags[i]);
 		} while (ev->x >= x && ++i < LENGTH(tags));
-		if (i < LENGTH(tags)) {
+		if (ev->x < TEXTW(startlabel)) {
+			click = ClkStartButton;
+		} else if (i < LENGTH(tags)) {
 			click = ClkTagBar;
 			arg.ui = 1 << i;
 		} else if (ev->x > selmon->ww - statusw - getsystraywidth()) {
@@ -1167,7 +1170,11 @@ drawbar(Monitor *m)
 			urg |= c->tags;
 	}
 
-	x = 0;
+	/* the Start button at the far left; the tags follow it */
+	w = TEXTW(startlabel);
+	drw_setscheme(drw, scheme[SchemeNorm]);
+	drw_text(drw, 0, 0, w, bh, lrpad / 2, startlabel, 0);
+	x = w;
 	for (i = 0; i < LENGTH(tags); i++) {
 		/* Do not draw vacant tags */
 		if(!(occ & 1 << i || m->tagset[m->seltags] & 1 << i))
@@ -1701,6 +1708,22 @@ killclient(const Arg *arg)
 	}
 }
 
+/* whether w is the Start menu (bench-start), which dwm does not centre */
+static int
+isstartmenu(Window w)
+{
+	XClassHint ch = { NULL, NULL };
+	int r;
+
+	XGetClassHint(dpy, w, &ch);
+	r = ch.res_class && !strcmp(ch.res_class, startcmd[0]);
+	if (ch.res_class)
+		XFree(ch.res_class);
+	if (ch.res_name)
+		XFree(ch.res_name);
+	return r;
+}
+
 void
 manage(Window w, XWindowAttributes *wa)
 {
@@ -1747,8 +1770,10 @@ manage(Window w, XWindowAttributes *wa)
 	updatewindowtype(c);
 	updatesizehints(c);
 	updatewmhints(c);
-	c->x = c->mon->mx + (c->mon->mw - WIDTH(c)) / 2;
-	c->y = c->mon->my + (c->mon->mh - HEIGHT(c)) / 2;
+	if (!isstartmenu(w)) { /* the Start menu stays at the top-left, under its button */
+		c->x = c->mon->mx + (c->mon->mw - WIDTH(c)) / 2;
+		c->y = c->mon->my + (c->mon->mh - HEIGHT(c)) / 2;
+	}
 	XSelectInput(dpy, w, EnterWindowMask|FocusChangeMask|PropertyChangeMask|StructureNotifyMask);
 	grabbuttons(c, 0);
 	if (!c->isfloating)

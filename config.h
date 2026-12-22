@@ -62,6 +62,7 @@ static const Rule rules[] = {
     { "lutris",             NULL,     NULL,           0,         1,          0,          0,         0 },
     { "steam_app_default",  NULL,     NULL,           0,         1,          0,          0,         0 },
     { "thunar",             NULL,     NULL,           0,         1,          0,          0,         0 },
+    { "bench-start",        NULL,     NULL,           0,         1,          0,          1,        -1 },
     { NULL,                 NULL,     "Event Tester", 0,         0,          0,          1,        -1 }, /* xev */
 };
 
@@ -91,6 +92,9 @@ static const Layout layouts[] = {
 #define STATUSBAR "dwmblocks"
 /* commands */
 static const char *launchercmd[] = { "dmenu_run", NULL };
+/* the Start button at the left of the bar, and the menu it opens (bench-start, from bench-panel) */
+static const char startlabel[] = "Start";
+static const char *startcmd[] = { "bench-start", NULL };
 static const char *termcmd[]     = { "st", NULL };
 static const char *stcmd[]       = { "st", NULL };
 static const char scratchpadname[] = "scratchpad";
@@ -100,6 +104,7 @@ static const char *surfcmd[]      = { "surf", NULL };
 static Key keys[] = {
     /* modifier                     key                        function        argument */
     { MODKEY,                       XK_r,                      spawn,          {.v = launchercmd} },
+    { MODKEY,                       XK_Escape,                 spawn,          {.v = startcmd} },
     { MODKEY|ControlMask,           XK_r,                      spawn,          SHCMD ("protonrestart")},
     { MODKEY,                       XK_x,                      spawn,          {.v = termcmd } },
     { MODKEY|ShiftMask,             XK_x,                      spawn,          {.v = stcmd } },
@@ -163,6 +168,7 @@ static Key keys[] = {
 /* click can be ClkTagBar, ClkLtSymbol, ClkStatusText, ClkWinTitle, ClkClientWin, or ClkRootWin */
 static Button buttons[] = {
     /* click                event mask      button          function        argument */
+    { ClkStartButton,       0,              Button1,        spawn,          {.v = startcmd} },
     { ClkWinTitle,          0,              Button2,        zoom,           {0} },
     { ClkWinTitle,          0,              Button3,        killclient,     {0} },
     { ClkTagBar,            MODKEY,         Button1,        tag,            {0} },
